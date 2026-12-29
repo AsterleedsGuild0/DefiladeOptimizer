@@ -2,12 +2,12 @@
 
 和好友打大规模人机时，可以在房间里为自己的电脑选择画质，也可以用本地日志区分画面掉帧、快照停顿和连接积压。这个非官方 MOD 不增加房间人数，不改联机协议，不要求好友一起安装。需要前线 2v8 请配合 [Dynamic Teams](https://github.com/AsterleedsGuild0/DefiladeMutiPlayer)。
 
-**[下载 v0.3.0 安装包](https://github.com/AsterleedsGuild0/DefiladeOptimizer/releases/download/v0.3.0/DefiladeOptimizer-v0.3.0.zip)** · 适用于 Windows Steam 版 Defilade v0.1.281（Build 27745943），需要 DFL API 2。游戏版本不匹配时插件不启用。画质优化不保证所有地图和设备都能稳定 60 FPS。
+**[下载纯插件包](https://github.com/AsterleedsGuild0/DefiladeOptimizer/releases)** · [含 DFL 的整合包](https://github.com/AsterleedsGuild0/DefiladeBundle/releases) · 适用于 Windows Steam 版 Defilade v0.1.281（Build 27745943），需要 DFL API 2。游戏版本不匹配时插件不启用。画质优化不保证所有地图和设备都能稳定 60 FPS。
 
 ## 首次安装
 
 1. 关闭游戏。在 Steam 库右键 Defilade → 管理 → 浏览本地文件，找到 `Defilade.exe`。
-2. 已装 Dynamic Teams 的玩家可直接使用现有加载器。否则请先按 [T Defilade Mods](https://github.com/Tr-st-n/T-Defilade-Mods) 的说明安装 DFL。**本插件不含加载器或游戏文件，不需要 DefiladeSE。**
+2. 已装 DFL API 2 的玩家可直接使用现有加载器。否则请先按 [T Defilade Mods](https://github.com/Tr-st-n/T-Defilade-Mods) 的说明安装 DFL。**本插件不含加载器或游戏文件，不需要 DefiladeSE。**
 3. 从安装包的 `dfl/plugins/` 中取出 `defilade_optimizer`，放到游戏目录的 `dfl/plugins/` 下。确认 `dfl/plugins/defilade_optimizer/plugin.json` 存在，不要放入 `mods`，也不用替换 DLL。
 4. 从 Steam 启动游戏。主菜单的 DFL 插件列表中应出现 `Defilade Optimizer`。
 
@@ -53,9 +53,4 @@
 
 ## 构建安装包
 
-在仓库根目录用 PowerShell 7 运行：
-
-```powershell
-$version = (Get-Content -Raw ./dfl/plugins/defilade_optimizer/plugin.json | ConvertFrom-Json).version
-Compress-Archive -Path ./dfl -DestinationPath "DefiladeOptimizer-v$version.zip" -Force
-```
+用 PowerShell 7 在仓库根目录运行 `pwsh -File .\package.ps1`，插件 ZIP 和 `SHA256SUMS.txt` 会写入 `archive/`。见[构建与预发布](RELEASING.md)。

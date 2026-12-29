@@ -1,0 +1,59 @@
+# Defilade Optimizer
+
+和好友打大规模人机时，可以在房间里为自己的电脑选择画质，也可以用本地日志区分画面掉帧、快照停顿和连接积压。这个非官方 MOD 不增加房间人数，不改联机协议，不要求好友一起安装。需要前线 2v8 请配合 [Dynamic Teams](https://github.com/AsterleedsGuild0/DefiladeMutiPlayer)。
+
+**[下载源码 ZIP](https://github.com/AsterleedsGuild0/DefiladeOptimizer/archive/refs/heads/main.zip)** · v0.2.0 适用于 Windows Steam 版 Defilade v0.1.281（Build 27745943），需要 DFL API 2。游戏版本不匹配时插件不启用。画质优化不保证所有地图和设备都能稳定 60 FPS。
+
+## 首次安装
+
+1. 关闭游戏。在 Steam 库右键 Defilade → 管理 → 浏览本地文件，找到 `Defilade.exe`。
+2. 已装 Dynamic Teams 的玩家可直接使用现有加载器。否则请先按 [T Defilade Mods](https://github.com/Tr-st-n/T-Defilade-Mods) 的说明安装 DFL。**本插件不含加载器或游戏文件，不需要 DefiladeSE。**
+3. 从源码 ZIP 的 `DefiladeOptimizer-main/dfl/plugins/` 中取出 `defilade_optimizer`，放到游戏目录的 `dfl/plugins/` 下。若使用自行打包的 ZIP，直接从 `dfl/plugins/` 取出同名目录。确认 `dfl/plugins/defilade_optimizer/plugin.json` 存在，不要放入 `mods`，也不用替换 DLL。
+4. 从 Steam 启动游戏。主菜单的 DFL 插件列表中应出现 `Defilade Optimizer`。
+
+## 在房间里切换
+
+创建或加入好友房间，在房间设置中调整以下两项。**只影响本机**，房主不能替好友设置。选择会自动保存，换座、刷新房间和重启游戏后仍保留。请在开战前设置。
+
+| 选项 | 默认 | 效果 |
+| --- | --- | --- |
+| 基础性能优化 / Basic (local) | 开 | 启用模型细节分级，减少重复抗锯齿、爆炸粒子和枪口光源投影。大规模远景时简化武器附件和动画，观看端按 20 Hz 处理快照。 |
+| 极致性能模式 / Extreme (local) | 关 | 包含基础优化，进一步降低模型细节、后处理、装饰粒子、草地和远景士兵投影。远景帧率不足时可降低 3D 渲染比例，不缩放 UI。 |
+
+开启极致会同时开启基础；关闭基础会同时关闭极致。远景优化针对观看战斗的窗口，拉近镜头恢复原有附件和动画。单机独立战斗进程可启用原版载具并行计算；不降低房主战斗模拟频率，不删除 AI、弹道或烟雾遮蔽逻辑。
+
+## 和好友排查联机卡顿
+
+网络诊断默认开启，独立于画质开关。打开 `%APPDATA%\Godot\app_userdata\Defilade\`：
+
+- `defilade_optimizer.cfg`：本机设置。要关闭诊断，退出游戏后把 `[network]` 下的 `diagnostics` 改成 `false`。
+- `defilade_optimizer_window.jsonl`：游戏窗口的采样。房主和客机各有一份。
+- `defilade_optimizer_battle.jsonl`：仅独立战斗进程有数据。排查多人对局时，请房主同时保留这份日志。
+
+联网战斗或本机分进程战斗中约每 5 秒写一行 JSON，单文件达到约 4 MiB 后重写。只保存在本机，不记录聊天、玩家名、IP、Steam ID 或消息正文。卡顿后请双方尽快复制日志，记下发生时间、地图、人数和哪台是房主。
+
+| 看什么 | 如何判断 |
+| --- | --- |
+| `time`、`seconds`、`fps`、`hz`、`max_frame_gap_ms` | Unix 时间、采样秒数、该进程帧率、物理频率与最长帧间隔（毫秒）。战斗进程的帧率不是屏幕 FPS。 |
+| `built`、`read`、`misread` | 窗口内生成、读取、解析异常的快照数。用数量除以 `seconds` 得到每秒速率。解析异常不等于网络丢包。 |
+| `sent_Bps`、`received_Bps`、`mean_received_snap_bytes` | 游戏层每秒收发字节和每份已读快照的平均字节估计，不含底层重传开销。计数重置时相应指标可能缺失。 |
+| `dry_ticks`、`corrections`、`jumps`、`interpolation_ms` | 客机插值数据不足、位置纠正、跳变和缓冲延迟。连续上升时对照同一时段房主的 `built`。 |
+| `connections` | ENet 提供往返时间、变化和丢包比例；Steam 接口可用时提供 `ping_ms`、相邻采样延迟变化、收发速率、连接质量、待发字节及 `queue_time`（微秒）。质量不是精确丢包率。 |
+| `net_ms`、`net_join_ms`、`nj_read_ms`、`nj_men_ms` | 原生性能计时已开启时才有，分别为采样期内网络、客户端应用快照、读取和士兵处理的累计毫秒。范围可能重叠，不能相加。 |
+
+**本机分进程也使用网络连接。** `local_session` 为真时，窗口的游戏层收发量和 `rtt_ms` 代表本机链路，不代表 Steam 上传或好友延迟。请看 `split_host`、`transport` 和 `connections` 的连接类型；ENet 的 `loopback` 标注回环连接。未提供的数据不代表零延迟或零丢包。本插件只做诊断，不压缩数据、不改变发包顺序或频率。
+
+## 更新与卸载
+
+- **更新**：退出游戏，用新版替换 `dfl/plugins/defilade_optimizer` 文件夹。不要覆盖其他插件或加载器。
+- **排错**：没有开关时，检查 `dfl.log` 中的 `defilade_optimizer`、游戏版本、是否有重复目录，以及是否禁用了 DFL。
+- **卸载**：关闭游戏，移走 `dfl/plugins/defilade_optimizer`。如需清除本机设置和日志，再删除上面列出的配置及两份日志。不要删除 Dynamic Teams 共用的 DFL 文件。
+
+## 构建安装包
+
+在仓库根目录用 PowerShell 7 运行：
+
+```powershell
+$version = (Get-Content -Raw ./dfl/plugins/defilade_optimizer/plugin.json | ConvertFrom-Json).version
+Compress-Archive -Path ./dfl -DestinationPath "DefiladeOptimizer-v$version.zip" -Force
+```

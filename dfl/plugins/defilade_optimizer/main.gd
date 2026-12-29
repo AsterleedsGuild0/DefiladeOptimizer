@@ -21,6 +21,8 @@ var soldier
 var hull
 var arena: Node
 var elapsed := 0.0
+var settings
+var graphics
 
 class Support extends MeshInstance3D:
 	var originals: Array[MeshInstance3D] = []
@@ -48,9 +50,17 @@ func start(core) -> void:
 	if stamp == null or stamp.get_script_constant_map().get("VERSION") != "0.1.281":
 		core.say(ID, "Unsupported game version; inactive")
 		return
+	var folder: String = core.dir_of(ID)
+	settings = load(folder.path_join("settings.gd")).new()
+	game = get_node("/root/Main")
+	net = load("res://scripts/core/net.gd")
+	if settings.diagnostics:
+		var monitor = load(folder.path_join("network.gd")).new()
+		add_child(monitor)
+		monitor.setup(game, net, core._in_window)
 	if not core._in_window:
 		# Only the local solo simulation, never an online host or dedicated server.
-		if load("res://scripts/core/solo_split.gd").is_child and OS.get_processor_count() >= 4:
+		if settings.basic and load("res://scripts/core/solo_split.gd").is_child and OS.get_processor_count() >= 4:
 			var crew = load("res://scripts/core/hull_crew.gd")
 			if crew.on and not crew.here and not crew.mp_on:
 				hull = crew
@@ -59,8 +69,7 @@ func start(core) -> void:
 		return
 	if DisplayServer.get_name() == "headless":
 		return
-	game = get_node("/root/Main")
-	net = load("res://scripts/core/net.gd")
+	graphics = load(folder.path_join("graphics.gd")).new()
 	window_tick = load("res://scripts/core/window_tick.gd")
 	soldier = load("res://scripts/units/soldier.gd")
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -83,15 +92,24 @@ func _process(delta: float) -> void:
 	if elapsed < 0.25:
 		return
 	elapsed = 0.0
-	if not is_instance_valid(game.arena) or game.tester_menu != null or game._menu_backdrop or not net.puppet():
+	if game.tester_menu != null:
+		settings.watch(game.tester_menu)
+	if not settings.basic or not is_instance_valid(game.arena) or game.tester_menu != null or game._menu_backdrop:
+		_restore_view()
+		graphics.stop()
+		return
+	graphics.begin(game, settings.extreme)
+	if not net.puppet():
 		_restore_view()
 		return
 	# Separate entry and exit thresholds avoid flicker while scrolling.
 	if arena != null:
 		if game.camera_zoom() < 95.0 or game.soldiers.size() < 80:
 			_restore_view()
-		elif cursor >= game.soldiers.size():
-			cursor = 0
+		else:
+			graphics.adapt()
+			if cursor >= game.soldiers.size():
+				cursor = 0
 		return
 	if game.soldiers.size() < 120 or game.camera_zoom() < 115.0:
 		return
@@ -117,6 +135,7 @@ func _scan_batch() -> void:
 		if scanned.has(id):
 			continue
 		scanned[id] = true
+		graphics.distant(man)
 		var rifle = man.find_child("Rifle", true, false)
 		if rifle == null or not rifle.has_node(^"TripodHead"):
 			continue
@@ -175,6 +194,7 @@ func _restore_view() -> void:
 	if arena.tree_exiting.is_connected(_restore_view):
 		arena.tree_exiting.disconnect(_restore_view)
 	arena = null
+	graphics.near()
 	if reduced_pose and soldier.lab_pose_every == 2:
 		soldier.lab_pose_every = 1
 	reduced_pose = false
@@ -197,5 +217,7 @@ func _restore_view() -> void:
 
 func _exit_tree() -> void:
 	_restore_view()
+	if graphics != null:
+		graphics.stop()
 	if hull != null and hull.mp_on:
 		hull.mp_on = false

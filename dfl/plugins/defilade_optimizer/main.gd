@@ -58,22 +58,37 @@ func start(core) -> void:
 		var monitor = load(folder.path_join("network.gd")).new()
 		add_child(monitor)
 		monitor.setup(game, net, core._in_window)
-	if not core._in_window:
-		# Only the local solo simulation, never an online host or dedicated server.
-		if settings.basic and load("res://scripts/core/solo_split.gd").is_child and OS.get_processor_count() >= 4:
-			var crew = load("res://scripts/core/hull_crew.gd")
-			if crew.on and not crew.here and not crew.mp_on:
-				hull = crew
-				hull.mp_on = true
-				core.say(ID, "SoloSplit vehicle workers enabled")
+	if not core._in_window and load("res://scripts/core/solo_split.gd").is_child:
+		if settings.basic and OS.get_processor_count() >= 4 and _enable_hull():
+			core.say(ID, "SoloSplit vehicle workers enabled")
 		return
-	if DisplayServer.get_name() == "headless":
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	if not core._in_window or DisplayServer.get_name() == "headless":
+		set_process(settings.host_vehicle_workers and OS.get_processor_count() >= 4)
 		return
 	graphics = load(folder.path_join("graphics.gd")).new()
 	window_tick = load("res://scripts/core/window_tick.gd")
 	soldier = load("res://scripts/units/soldier.gd")
-	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(true)
+
+func _enable_hull() -> bool:
+	var crew = load("res://scripts/core/hull_crew.gd")
+	if not crew.on or crew.here or crew.mp_on:
+		return false
+	hull = crew
+	hull.mp_on = true
+	return true
+
+func _release_hull() -> void:
+	if hull != null:
+		hull.mp_on = false
+		hull = null
+
+func _sync_host_workers() -> void:
+	if not settings.host_vehicle_workers or not is_instance_valid(game.arena) or game.tester_menu != null or game._menu_backdrop or net.role != net.Role.HOST:
+		_release_hull()
+	elif hull == null and _enable_hull() and not game.arena.tree_exiting.is_connected(_release_hull):
+		game.arena.tree_exiting.connect(_release_hull, CONNECT_ONE_SHOT)
 
 func _process(delta: float) -> void:
 	if arena != null:
@@ -92,6 +107,10 @@ func _process(delta: float) -> void:
 	if elapsed < 0.25:
 		return
 	elapsed = 0.0
+	if hull != null or (settings.host_vehicle_workers and OS.get_processor_count() >= 4):
+		_sync_host_workers()
+	if graphics == null:
+		return
 	if game.tester_menu != null:
 		settings.watch(game.tester_menu)
 	if not settings.basic or not is_instance_valid(game.arena) or game.tester_menu != null or game._menu_backdrop:
@@ -219,5 +238,4 @@ func _exit_tree() -> void:
 	_restore_view()
 	if graphics != null:
 		graphics.stop()
-	if hull != null and hull.mp_on:
-		hull.mp_on = false
+	_release_hull()

@@ -2,18 +2,18 @@
 
 和好友打大规模人机时，可以在房间里为自己的电脑选择画质，也可以用本地日志区分画面掉帧、快照停顿和连接积压。这个非官方 MOD 不增加房间人数，不改联机协议，不要求好友一起安装。需要前线 2v8 请配合 [Dynamic Teams](https://github.com/AsterleedsGuild0/DefiladeMutiPlayer)。
 
-**[下载源码 ZIP](https://github.com/AsterleedsGuild0/DefiladeOptimizer/archive/refs/heads/main.zip)** · v0.2.0 适用于 Windows Steam 版 Defilade v0.1.281（Build 27745943），需要 DFL API 2。游戏版本不匹配时插件不启用。画质优化不保证所有地图和设备都能稳定 60 FPS。
+**[下载 v0.3.0 安装包](https://github.com/AsterleedsGuild0/DefiladeOptimizer/releases/download/v0.3.0/DefiladeOptimizer-v0.3.0.zip)** · 适用于 Windows Steam 版 Defilade v0.1.281（Build 27745943），需要 DFL API 2。游戏版本不匹配时插件不启用。画质优化不保证所有地图和设备都能稳定 60 FPS。
 
 ## 首次安装
 
 1. 关闭游戏。在 Steam 库右键 Defilade → 管理 → 浏览本地文件，找到 `Defilade.exe`。
 2. 已装 Dynamic Teams 的玩家可直接使用现有加载器。否则请先按 [T Defilade Mods](https://github.com/Tr-st-n/T-Defilade-Mods) 的说明安装 DFL。**本插件不含加载器或游戏文件，不需要 DefiladeSE。**
-3. 从源码 ZIP 的 `DefiladeOptimizer-main/dfl/plugins/` 中取出 `defilade_optimizer`，放到游戏目录的 `dfl/plugins/` 下。若使用自行打包的 ZIP，直接从 `dfl/plugins/` 取出同名目录。确认 `dfl/plugins/defilade_optimizer/plugin.json` 存在，不要放入 `mods`，也不用替换 DLL。
+3. 从安装包的 `dfl/plugins/` 中取出 `defilade_optimizer`，放到游戏目录的 `dfl/plugins/` 下。确认 `dfl/plugins/defilade_optimizer/plugin.json` 存在，不要放入 `mods`，也不用替换 DLL。
 4. 从 Steam 启动游戏。主菜单的 DFL 插件列表中应出现 `Defilade Optimizer`。
 
 ## 在房间里切换
 
-创建或加入好友房间，在房间设置中调整以下两项。**只影响本机**，房主不能替好友设置。选择会自动保存，换座、刷新房间和重启游戏后仍保留。请在开战前设置。
+创建或加入好友房间，在房间设置中调整以下选项。**画质只影响本机**，房主不能替好友设置。选择会自动保存，换座、刷新房间和重启游戏后仍保留。请在开战前设置。
 
 | 选项 | 默认 | 效果 |
 | --- | --- | --- |
@@ -21,6 +21,8 @@
 | 极致性能模式 / Extreme (local) | 关 | 包含基础优化，进一步降低模型细节、后处理、装饰粒子、草地和远景士兵投影。远景帧率不足时可降低 3D 渲染比例，不缩放 UI。 |
 
 开启极致会同时开启基础；关闭基础会同时关闭极致。远景优化针对观看战斗的窗口，拉近镜头恢复原有附件和动画。单机独立战斗进程可启用原版载具并行计算；不降低房主战斗模拟频率，不删除 AI、弹道或烟雾遮蔽逻辑。
+
+**房主载具并行（实验） / Host vehicle workers (beta)**：仅房主且本机至少有 4 个逻辑处理器时显示，默认关闭，与两项画质开关独立。启用游戏自带的载具并行计算，主要减少战斗模拟耗时，不保证提升画面帧率。仅在模拟房主场景验证过，尚未验证 Steam 跨机器同步。若车辆行为或同步异常，请在下一局开始前关闭。
 
 ## 和好友排查联机卡顿
 

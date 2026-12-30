@@ -22,7 +22,7 @@ $stage = [IO.Directory]::CreateDirectory((Join-Path $OutputDirectory ([guid]::Ne
 try {
     $files = [ordered]@{"INSTALL.md" = "$PSScriptRoot/INSTALL.md"}
     $files['LICENSE'] = "$PSScriptRoot/LICENSE"
-    foreach ($file in 'far_photo.gd','graphics.gd','main.gd','network.gd','settings.gd','plugin.json') {
+    foreach ($file in 'far_photo.gd','graphics.gd','main.gd','mid_photo.gd','network.gd','settings.gd','plugin.json') {
         $files["$plugin/$file"] = "$PSScriptRoot/$plugin/$file"
     }
     $timestamp = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)

@@ -30,6 +30,12 @@ var settings
 var graphics
 var far_photo
 var paced_photo
+var mid_photo
+var paced_mid
+var world_photo
+var world_prefetch := false
+var next_prefetch := 0
+var warm_stage := 0
 
 class Support extends MeshInstance3D:
 	var originals: Array[MeshInstance3D] = []
@@ -113,12 +119,18 @@ func start(core) -> void:
 		return
 	graphics = load(folder.path_join("graphics.gd")).new()
 	far_photo = _script(core, "res://scripts/core/far_photo.gd", ["on", "photo", "_boxes"],
-		{"renderer_ok": 0, "_put_up": 0, "_let_go": 0, "_walk_some": 1, "_give_back_some": 1, "_shoot_step": 1, "release": 1})
+		{"renderer_ok": 0, "_begin": 1, "_mark": 3, "_moves": 1, "_under_still": 3, "_live_bits": 0,
+			"_let_go": 0, "_walk_some": 1, "_give_back_some": 1, "release": 1})
 	if far_photo != null:
 		paced_photo = load(folder.path_join("far_photo.gd"))
 		if paced_photo == null or not paced_photo.can_instantiate():
 			core.say(ID, "Far photography disabled: incompatible renderer")
 			paced_photo = null
+	mid_photo = _script(core, "res://scripts/core/mid_photo.gd", ["on", "photo", "warming"],
+		{"renderer_ok": 0, "_shoot": 0, "release": 1})
+	if mid_photo != null:
+		paced_mid = load(folder.path_join("mid_photo.gd"))
+	world_photo = _script(core, "res://scripts/core/world_photo.gd", ["photo", "warming", "early", "OWED_MS", "EARLY_MS"])
 	soldier = _script(core, "res://scripts/units/soldier.gd", ["lab_pose_every"])
 	distant_view = net != null and soldier != null and "soldiers" in game and game.has_method("camera_zoom")
 	if distant_view:
@@ -146,6 +158,11 @@ func _sync_host_workers() -> void:
 		game.arena.tree_exiting.connect(_release_hull, CONNECT_ONE_SHOT)
 
 func _process(delta: float) -> void:
+	if (warm_stage < 2 or world_prefetch) and graphics != null and graphics.extreme and is_instance_valid(graphics.arena) and graphics.arena == game.arena:
+		if warm_stage < 2:
+			_warm_map()
+		if world_prefetch:
+			_prefetch_world(delta)
 	if arena == null and graphics != null and graphics.arena != null:
 		if not supports.is_empty() or not hidden_parts.is_empty() or not graphics.far_changes.is_empty():
 			_restore_batch(SCAN_BATCH)
@@ -182,8 +199,12 @@ func _process(delta: float) -> void:
 		graphics.begin(game, settings.extreme)
 		game.arena.tree_exiting.connect(_stop_view, CONNECT_ONE_SHOT)
 		# Install before FarWarm starts. Never take over a running photograph.
-		if settings.extreme and paced_photo != null and far_photo.on and far_photo.renderer_ok() and far_photo.photo == null:
-			far_photo.photo = paced_photo.new(game)
+		if settings.extreme:
+			world_prefetch = world_photo != null and world_photo.early
+			if paced_photo != null and far_photo.on and far_photo.renderer_ok() and far_photo.photo == null:
+				far_photo.photo = paced_photo.new(game)
+			if paced_mid != null and paced_mid.can_instantiate() and mid_photo.on and mid_photo.renderer_ok() and mid_photo.photo == null:
+				mid_photo.photo = paced_mid.new(game)
 	if not distant_view or not net.puppet():
 		_restore_view()
 		return
@@ -207,6 +228,67 @@ func _process(delta: float) -> void:
 	if window_tick != null and window_tick.hold == 0 and Engine.physics_ticks_per_second == 30:
 		window_tick.hold = 20
 		held_tick = true
+
+# WorldPhoto creates its own atlas before the arena is settled. Advance only
+# its background deadline: the game still owns visible tiles, damage and copies.
+func _prefetch_world(delta: float) -> void:
+	var now := Time.get_ticks_msec()
+	if now < next_prefetch or world_photo.warming:
+		return
+	var p = world_photo.photo
+	var loading: bool = game.has_node(^"Loading")
+	if p == null:
+		world_prefetch = loading
+		return
+	if not "_low_ms" in p or not "_left" in p or not "_laid" in p or not "arena" in p:
+		world_prefetch = false
+		return
+	if p.arena != graphics.arena or not p._laid:
+		return
+	if p._left <= 0:
+		print("[defilade_optimizer] world map ready, loading=", loading)
+		world_prefetch = false
+		return
+	if not loading and delta > 0.0167:
+		return
+	if next_prefetch == 0:
+		print("[defilade_optimizer] world map prefetch: ", p._left, " tiles left")
+	p._low_ms = mini(p._low_ms, now - maxi(world_photo.OWED_MS, world_photo.EARLY_MS) - 1)
+	next_prefetch = now + (1 if loading else 50)
+
+# FarPhoto is disabled at dawn and on WorldPhoto maps. Follow the loading camera
+# instead, drawing the live layers with the arena's actual lighting at both scales.
+func _warm_map() -> void:
+	var card := game.get_node_or_null(^"Loading") as CanvasLayer
+	if card == null or not card.visible or card.is_queued_for_deletion():
+		warm_stage = 2
+		return
+	var vp := game.get_viewport() as Viewport
+	var cam := vp.get_camera_3d()
+	if cam == null or cam.projection != Camera3D.PROJECTION_ORTHOGONAL or not game.has_method("zoom_max"):
+		return
+	var span: float = game.zoom_max()
+	if span < 300.0 or cam.size < minf(200.0, span * 0.5):
+		return
+	var view := SubViewport.new()
+	view.size = Vector2i(512, 320)
+	view.msaa_3d = vp.msaa_3d
+	view.mesh_lod_threshold = vp.mesh_lod_threshold
+	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	view.gui_disable_input = true
+	var wide := Camera3D.new()
+	wide.projection = Camera3D.PROJECTION_ORTHOGONAL
+	wide.size = span * (0.5 if warm_stage == 0 else 1.0)
+	wide.cull_mask = cam.cull_mask
+	wide.environment = cam.environment
+	wide.far = span * 4.0
+	var basis := cam.global_basis.orthonormalized()
+	wide.transform = Transform3D(basis, game.arena.global_position + basis.z * (span * 2.0))
+	view.add_child(wide)
+	game.add_child(view)
+	RenderingServer.frame_post_draw.connect(view.queue_free, CONNECT_ONE_SHOT)
+	warm_stage += 1
+	print("[defilade_optimizer] live map warm: ", wide.size)
 
 func _warm_units() -> void:
 	if not net.puppet():
@@ -323,6 +405,12 @@ func _restore_batch(budget: int) -> void:
 			combined.release()
 
 func _stop_view() -> void:
+	warm_stage = 0
+	if paced_mid != null and mid_photo.photo != null and mid_photo.photo.get_script() == paced_mid:
+		mid_photo.photo.release(true)
+		mid_photo.photo = null
+	world_prefetch = false
+	next_prefetch = 0
 	if paced_photo != null and far_photo.photo != null and far_photo.photo.get_script() == paced_photo:
 		far_photo.photo.release(true)
 		far_photo.photo = null

@@ -21,7 +21,7 @@ $archive = "DefiladeOptimizer-v$version.zip"
 $stage = [IO.Directory]::CreateDirectory((Join-Path $OutputDirectory ([guid]::NewGuid().ToString()))).FullName
 try {
     $files = [ordered]@{"INSTALL.md" = "$PSScriptRoot/INSTALL.md"}
-    foreach ($file in 'graphics.gd','main.gd','network.gd','settings.gd','plugin.json') {
+    foreach ($file in 'far_photo.gd','graphics.gd','main.gd','network.gd','settings.gd','plugin.json') {
         $files["$plugin/$file"] = "$PSScriptRoot/$plugin/$file"
     }
     $timestamp = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)

@@ -5,6 +5,9 @@ const DETAIL_PARTS := [^"TripodFootL", ^"TripodFootR", ^"TripodFootF", ^"TripodH
 	^"PKM/Cover_steel", ^"PKM/Box/Box_brass"]
 const SUPPORTS := [^"TripodLegL", ^"TripodLegR", ^"TripodLegF", ^"TripodPost"]
 const SCAN_BATCH := 12
+var crew
+var lobby_ui := false
+var distant_view := false
 var window_tick
 var held_tick := false
 var reduced_pose := false
@@ -15,6 +18,8 @@ var support_transforms: Array[Transform3D] = []
 var support_shapes: Array[Mesh] = []
 var supports: Array[Support] = []
 var cursor := 0
+var warm_cursor := 0
+var warmed_body := false
 var game
 var net
 var soldier
@@ -23,6 +28,8 @@ var arena: Node
 var elapsed := 0.0
 var settings
 var graphics
+var far_photo
+var paced_photo
 
 class Support extends MeshInstance3D:
 	var originals: Array[MeshInstance3D] = []
@@ -44,36 +51,84 @@ class Support extends MeshInstance3D:
 func needs_match(_lobby) -> bool:
 	return false
 
+# Probe after DFL has installed overrides. Loading game scripts in early() breaks them.
+func _script(core, path: String, fields: Array, methods := {}) -> Script:
+	var script := load(path) as Script if ResourceLoader.exists(path) else null
+	if script == null or not script.can_instantiate():
+		core.say(ID, "Skipping unavailable script: " + path)
+		return null
+	for field in fields:
+		if not field in script:
+			core.say(ID, "Missing %s: %s" % [path, field])
+			return null
+	if not methods.is_empty():
+		var missing := methods.duplicate()
+		for method in script.get_script_method_list():
+			var count: int = missing.get(method.name, -1)
+			if count <= method.args.size() and count >= method.args.size() - method.default_args.size():
+				missing.erase(method.name)
+		if not missing.is_empty():
+			core.say(ID, "Incompatible %s: %s" % [path, missing.keys()])
+			return null
+	return script
+
 func start(core) -> void:
 	set_process(false)
-	var stamp = load("res://scripts/core/build_stamp.gd")
-	if stamp == null or stamp.get_script_constant_map().get("VERSION") != "0.1.281":
-		core.say(ID, "Unsupported game version; inactive")
+	game = get_node_or_null("/root/Main")
+	if game == null:
+		core.say(ID, "Missing Main; inactive")
 		return
 	var folder: String = core.dir_of(ID)
 	settings = load(folder.path_join("settings.gd")).new()
-	game = get_node("/root/Main")
-	net = load("res://scripts/core/net.gd")
+	net = _script(core, "res://scripts/core/net.gd", ["role"], {"puppet": 0})
+	var roles = net.get_script_constant_map().get("Role") if net != null else null
+	var battle: bool = "arena" in game and "tester_menu" in game and "_menu_backdrop" in game
 	if settings.diagnostics:
-		var monitor = load(folder.path_join("network.gd")).new()
-		add_child(monitor)
-		monitor.setup(game, net, core._in_window)
-	if not core._in_window and load("res://scripts/core/solo_split.gd").is_child:
-		if settings.basic and OS.get_processor_count() >= 4 and _enable_hull():
-			core.say(ID, "SoloSplit vehicle workers enabled")
-		return
+		if battle and roles is Dictionary and roles.has("OFF") and "session" in net and "net_game" in game and game.has_method("camera_zoom"):
+			var monitor = load(folder.path_join("network.gd")).new()
+			add_child(monitor)
+			monitor.setup(game, net, core._in_window, core)
+		else:
+			core.say(ID, "Network diagnostics disabled: missing game or network interface")
+	crew = _script(core, "res://scripts/core/hull_crew.gd", ["on", "here", "mp_on"])
+	if not core._in_window:
+		var solo = _script(core, "res://scripts/core/solo_split.gd", ["is_child"])
+		if solo == null:
+			return
+		if solo.is_child:
+			if settings.basic and OS.get_processor_count() >= 4 and _enable_hull():
+				core.say(ID, "SoloSplit vehicle workers enabled")
+			return
+	settings.workers_available = crew != null and battle and roles is Dictionary and roles.has("HOST") and OS.get_processor_count() >= 4
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if not core._in_window or DisplayServer.get_name() == "headless":
-		set_process(settings.host_vehicle_workers and OS.get_processor_count() >= 4)
+		set_process(settings.workers_available and settings.host_vehicle_workers)
+		return
+	lobby_ui = "tester_menu" in game
+	if not lobby_ui:
+		core.say(ID, "Lobby controls disabled: missing tester_menu")
+	if not battle or not "bokeh" in game or not "turn_blur" in game:
+		core.say(ID, "Graphics disabled: incompatible scene interface")
+		set_process(lobby_ui or settings.workers_available)
 		return
 	graphics = load(folder.path_join("graphics.gd")).new()
-	window_tick = load("res://scripts/core/window_tick.gd")
-	soldier = load("res://scripts/units/soldier.gd")
+	far_photo = _script(core, "res://scripts/core/far_photo.gd", ["on", "photo", "_boxes"],
+		{"renderer_ok": 0, "_put_up": 0, "_let_go": 0, "_walk_some": 1, "_give_back_some": 1, "_shoot_step": 1, "release": 1})
+	if far_photo != null:
+		paced_photo = load(folder.path_join("far_photo.gd"))
+		if paced_photo == null or not paced_photo.can_instantiate():
+			core.say(ID, "Far photography disabled: incompatible renderer")
+			paced_photo = null
+	soldier = _script(core, "res://scripts/units/soldier.gd", ["lab_pose_every"])
+	distant_view = net != null and soldier != null and "soldiers" in game and game.has_method("camera_zoom")
+	if distant_view:
+		window_tick = _script(core, "res://scripts/core/window_tick.gd", ["hold"])
+	else:
+		core.say(ID, "Distant units disabled: incompatible camera, soldier or network interface")
 	set_process(true)
 
 func _enable_hull() -> bool:
-	var crew = load("res://scripts/core/hull_crew.gd")
-	if not crew.on or crew.here or crew.mp_on:
+	if crew == null or not crew.on or crew.here or crew.mp_on:
 		return false
 	hull = crew
 	hull.mp_on = true
@@ -91,6 +146,11 @@ func _sync_host_workers() -> void:
 		game.arena.tree_exiting.connect(_release_hull, CONNECT_ONE_SHOT)
 
 func _process(delta: float) -> void:
+	if arena == null and graphics != null and graphics.arena != null:
+		if not supports.is_empty() or not hidden_parts.is_empty() or not graphics.far_changes.is_empty():
+			_restore_batch(SCAN_BATCH)
+		elif distant_view and (support_mesh == null or not warmed_body):
+			_warm_units()
 	if arena != null:
 		if cursor < game.soldiers.size():
 			_scan_batch()
@@ -107,18 +167,24 @@ func _process(delta: float) -> void:
 	if elapsed < 0.25:
 		return
 	elapsed = 0.0
-	if hull != null or (settings.host_vehicle_workers and OS.get_processor_count() >= 4):
+	if hull != null or (settings.host_vehicle_workers and settings.workers_available):
 		_sync_host_workers()
+	if lobby_ui and game.tester_menu != null:
+		settings.watch(game.tester_menu)
 	if graphics == null:
 		return
-	if game.tester_menu != null:
-		settings.watch(game.tester_menu)
 	if not settings.basic or not is_instance_valid(game.arena) or game.tester_menu != null or game._menu_backdrop:
-		_restore_view()
+		_stop_view()
 		graphics.stop()
 		return
-	graphics.begin(game, settings.extreme)
-	if not net.puppet():
+	if graphics.arena != game.arena:
+		_stop_view()
+		graphics.begin(game, settings.extreme)
+		game.arena.tree_exiting.connect(_stop_view, CONNECT_ONE_SHOT)
+		# Install before FarWarm starts. Never take over a running photograph.
+		if settings.extreme and paced_photo != null and far_photo.on and far_photo.renderer_ok() and far_photo.photo == null:
+			far_photo.photo = paced_photo.new(game)
+	if not distant_view or not net.puppet():
 		_restore_view()
 		return
 	# Separate entry and exit thresholds avoid flicker while scrolling.
@@ -126,21 +192,39 @@ func _process(delta: float) -> void:
 		if game.camera_zoom() < 95.0 or game.soldiers.size() < 80:
 			_restore_view()
 		else:
-			graphics.adapt()
 			if cursor >= game.soldiers.size():
 				cursor = 0
 		return
 	if game.soldiers.size() < 120 or game.camera_zoom() < 115.0:
 		return
+	if not supports.is_empty() or not hidden_parts.is_empty() or not graphics.far_changes.is_empty():
+		return
 	arena = game.arena
-	arena.tree_exiting.connect(_restore_view, CONNECT_ONE_SHOT)
 	if soldier.lab_pose_every == 1:
 		soldier.lab_pose_every = 2
 		reduced_pose = true
 	# Match snapshot cadence on the viewing window only. Leave forced rates alone.
-	if window_tick.hold == 0 and Engine.physics_ticks_per_second == 30:
+	if window_tick != null and window_tick.hold == 0 and Engine.physics_ticks_per_second == 30:
 		window_tick.hold = 20
 		held_tick = true
+
+func _warm_units() -> void:
+	if not net.puppet():
+		return
+	for i in mini(2, game.soldiers.size() - warm_cursor):
+		var man = game.soldiers[warm_cursor]
+		warm_cursor += 1
+		if not is_instance_valid(man) or man.dead:
+			continue
+		if not warmed_body:
+			var body := man.find_child("Body", true, false) as MeshInstance3D
+			if body != null and body.mesh != null and body.mesh.get_surface_count() > 0:
+				graphics.warm(body.mesh, body.get_active_material(0))
+				warmed_body = true
+		if support_mesh == null:
+			var rifle = man.find_child("Rifle", true, false)
+			if rifle != null and rifle.has_node(^"TripodHead"):
+				_batch_supports(rifle, true)
 
 func _scan_batch() -> void:
 	# Spread skeleton searches across frames; respawns get new instance IDs.
@@ -159,15 +243,19 @@ func _scan_batch() -> void:
 		if rifle == null or not rifle.has_node(^"TripodHead"):
 			continue
 		for path in DETAIL_PARTS:
-			var part = rifle.get_node_or_null(path)
-			if part is MeshInstance3D and part.visible:
-				part.hide()
-				hidden_parts.append(part)
+			_hide_detail(rifle.get_node_or_null(path))
+		if graphics.extreme:
+			_hide_detail(rifle.get_node_or_null(^"PKM/Box/Box_olive"))
 		_batch_supports(rifle)
+
+func _hide_detail(part: Node) -> void:
+	if part is MeshInstance3D and part.visible:
+		part.hide()
+		hidden_parts.append(part)
 
 # Bake in rifle space, never in world space. The skeleton and the game's
 # interpolation still move the entire assembly as one object.
-func _batch_supports(rifle: Node3D) -> void:
+func _batch_supports(rifle: Node3D, warm_only := false) -> void:
 	var parts: Array[MeshInstance3D] = []
 	var material: StandardMaterial3D
 	for i in SUPPORTS.size():
@@ -197,6 +285,9 @@ func _batch_supports(rifle: Node3D) -> void:
 			shape.rings = 0
 			surface.append_from(shape, 0, part.transform)
 		support_mesh = surface.commit()
+	if warm_only:
+		graphics.warm(support_mesh, material)
+		return
 	var combined := Support.new()
 	combined.originals = parts
 	combined.mesh = support_mesh
@@ -210,32 +301,44 @@ func _batch_supports(rifle: Node3D) -> void:
 func _restore_view() -> void:
 	if arena == null:
 		return
-	if arena.tree_exiting.is_connected(_restore_view):
-		arena.tree_exiting.disconnect(_restore_view)
 	arena = null
-	graphics.near()
 	if reduced_pose and soldier.lab_pose_every == 2:
 		soldier.lab_pose_every = 1
 	reduced_pose = false
 	if held_tick and window_tick.hold == 20:
 		window_tick.hold = 0
 	held_tick = false
-	for part in hidden_parts:
-		if is_instance_valid(part):
-			part.show()
-	for combined in supports:
-		if is_instance_valid(combined):
-			combined.release()
-	supports.clear()
-	support_shapes.clear()
-	support_transforms.clear()
-	support_mesh = null
-	hidden_parts.clear()
 	scanned.clear()
 	cursor = 0
 
-func _exit_tree() -> void:
+func _restore_batch(budget: int) -> void:
+	graphics.near(budget)
+	for i in mini(hidden_parts.size(), budget * (DETAIL_PARTS.size() + 1)):
+		var part = hidden_parts.pop_back()
+		if is_instance_valid(part):
+			part.show()
+	for i in mini(supports.size(), budget):
+		var combined = supports.pop_back()
+		if is_instance_valid(combined):
+			combined.release()
+
+func _stop_view() -> void:
+	if paced_photo != null and far_photo.photo != null and far_photo.photo.get_script() == paced_photo:
+		far_photo.photo.release(true)
+		far_photo.photo = null
+		far_photo._boxes.clear()
+	if is_instance_valid(graphics.arena) and graphics.arena.tree_exiting.is_connected(_stop_view):
+		graphics.arena.tree_exiting.disconnect(_stop_view)
 	_restore_view()
+	_restore_batch(2147483647)
+	support_shapes.clear()
+	support_transforms.clear()
+	support_mesh = null
+	warm_cursor = 0
+	warmed_body = false
+
+func _exit_tree() -> void:
 	if graphics != null:
+		_stop_view()
 		graphics.stop()
 	_release_hull()

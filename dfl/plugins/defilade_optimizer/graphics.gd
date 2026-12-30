@@ -5,9 +5,7 @@ var viewport: Viewport
 var extreme := false
 var changes := []
 var far_changes := []
-var original_scale := 0.0
-var applied_scale := 0.0
-var next_scale_check := 0
+var preview: SubViewport
 
 # Never undo a later change made by the game or another plugin.
 func _set_for(list: Array, target: Object, key: StringName, value: Variant) -> void:
@@ -17,11 +15,11 @@ func _set_for(list: Array, target: Object, key: StringName, value: Variant) -> v
 	target.set(key, value)
 	list.append([target, key, before, target.get(key)])
 
-func _restore(list: Array) -> void:
-	for entry in list:
+func _restore(list: Array, budget := 2147483647) -> void:
+	for i in mini(list.size(), budget):
+		var entry = list.pop_back()
 		if is_instance_valid(entry[0]) and entry[0].get(entry[1]) == entry[3]:
 			entry[0].set(entry[1], entry[2])
-	list.clear()
 
 func begin(game, aggressive: bool) -> void:
 	if arena == game.arena:
@@ -64,32 +62,37 @@ func distant(man: Node) -> void:
 	if body != null:
 		_set_for(far_changes, body, &"cast_shadow", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
-func adapt() -> void:
-	var now := Time.get_ticks_msec()
-	if not extreme or now < next_scale_check or not viewport.get_window().has_focus():
-		return
-	next_scale_check = now + 2000
-	var scale := viewport.scaling_3d_scale
-	if applied_scale != scale:
-		original_scale = scale
-		applied_scale = 0.0
-	var fps := Engine.get_frames_per_second()
-	var target := scale
-	if fps > 0 and fps < 55 and scale > 0.60:
-		target = maxf(0.60, scale - 0.05)
-	elif fps > 68 and applied_scale != 0.0:
-		target = minf(original_scale, scale + 0.05)
-	if target != scale:
-		viewport.scaling_3d_scale = target
-		applied_scale = viewport.scaling_3d_scale
+# Draw only shared mesh resources, never duplicate unit scripts or move the live camera.
+func warm(mesh: Mesh, material: Material) -> void:
+	if preview == null:
+		preview = SubViewport.new()
+		preview.size = Vector2i(32, 32)
+		preview.own_world_3d = true
+		preview.msaa_3d = viewport.msaa_3d
+		preview.render_target_update_mode = SubViewport.UPDATE_ONCE
+		preview.add_child(Camera3D.new())
+		arena.add_child(preview)
+		RenderingServer.frame_post_draw.connect(_finish_warm, CONNECT_ONE_SHOT)
+	var sample := MeshInstance3D.new()
+	sample.mesh = mesh
+	sample.material_override = material
+	sample.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var bounds := mesh.get_aabb()
+	sample.position = Vector3(0, 0, -maxf(1.0, bounds.size.length())) - bounds.get_center()
+	preview.add_child(sample)
 
-func near() -> void:
-	_restore(far_changes)
-	if applied_scale != 0.0 and is_instance_valid(viewport) and viewport.scaling_3d_scale == applied_scale:
-		viewport.scaling_3d_scale = original_scale
-	applied_scale = 0.0
+func _finish_warm() -> void:
+	if is_instance_valid(preview):
+		preview.queue_free()
+	preview = null
+
+func near(budget := 2147483647) -> void:
+	_restore(far_changes, budget)
 
 func stop() -> void:
+	if RenderingServer.frame_post_draw.is_connected(_finish_warm):
+		RenderingServer.frame_post_draw.disconnect(_finish_warm)
+	_finish_warm()
 	if is_instance_valid(arena) and arena.tree_exiting.is_connected(stop):
 		arena.tree_exiting.disconnect(stop)
 	arena = null

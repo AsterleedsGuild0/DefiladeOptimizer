@@ -6,6 +6,8 @@ var basic := true
 var extreme := false
 var diagnostics := true
 var host_vehicle_workers := false
+var workers_available := false
+var door: LineEdit
 var page
 var config := ConfigFile.new()
 
@@ -27,21 +29,41 @@ func _save() -> void:
 		push_warning("Defilade Optimizer: cannot save " + PATH)
 
 func watch(menu) -> void:
-	var current = menu._lobby_page
+	var current = menu.get("_lobby_page")
 	if not is_instance_valid(current) or current == page:
 		return
-	if is_instance_valid(page):
+	if is_instance_valid(page) and page.has_signal("rebuilt") and page.rebuilt.is_connected(_attach):
 		page.rebuilt.disconnect(_attach)
+	if is_instance_valid(door):
+		door.text_submitted.disconnect(_consume_password_submit)
+	door = null
 	page = current
+	var lobby = page.get("lobby")
+	if not is_instance_valid(lobby) or not lobby.has_method("i_am_owner"):
+		push_warning("Defilade Optimizer: incompatible lobby; controls and password fix disabled")
+		return
+	door = page.get("_door_edit") as LineEdit
+	if door != null:
+		door.text_submitted.connect(_consume_password_submit)
+	else:
+		push_warning("Defilade Optimizer: password field unavailable; password fix disabled")
+	if not page.has_signal("rebuilt") or not lobby.has_method("in_lobby") or not page.get("make_option") is Callable:
+		push_warning("Defilade Optimizer: lobby controls unavailable")
+		return
 	page.rebuilt.connect(_attach, CONNECT_DEFERRED)
 	_attach()
+
+func _consume_password_submit(_text: String) -> void:
+	# Native submission detaches the field before the menu handles the same Enter.
+	if page.lobby.i_am_owner():
+		page.get_viewport().set_input_as_handled()
 
 func _attach() -> void:
 	if not is_instance_valid(page) or not page.lobby.in_lobby():
 		return
-	var column = page._match_rows
+	var column = page.get("_match_rows") as Container
 	if not is_instance_valid(column) or not page.is_ancestor_of(column) or column.is_queued_for_deletion():
-		column = page._body
+		column = page.get("_body") as Container
 	if not is_instance_valid(column) or column.has_node(GROUP):
 		return
 	var box := VBoxContainer.new()
@@ -57,7 +79,7 @@ func _rows(box: VBoxContainer) -> void:
 		["Basic", "基础性能优化（本机）" if zh else "Basic (local)", basic],
 		["Extreme", "极致性能模式（本机）" if zh else "Extreme (local)", extreme],
 	]
-	if page.lobby.i_am_owner() and OS.get_processor_count() >= 4:
+	if workers_available and page.lobby.i_am_owner():
 		options.append(["HostVehicles", "房主载具并行（实验）" if zh else "Host vehicle workers (beta)", host_vehicle_workers])
 	for i in options.size():
 		var option = options[i]

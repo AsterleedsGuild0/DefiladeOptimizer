@@ -1,6 +1,6 @@
 extends Node
 
-# v0.1.281 application counters, before transport headers and retransmissions.
+# Application counters, before transport headers and retransmissions.
 const SNAP := 16
 const PERIOD := 5000
 const FILE_LIMIT := 4 * 1024 * 1024
@@ -18,19 +18,73 @@ var arena_id := 0
 var last_ping := {}
 var frame_at := 0
 var longest_gap := 0
+var viewport: Viewport
+var previous_scale := 0.0
+var previous_zoom := 0.0
+var previous_position := Vector3.ZERO
+var previous_draws := 0
+var slow_frames := 0
+var slowest := {}
 
-func setup(main, network, window: bool) -> void:
+func setup(main, network, window: bool, core) -> void:
 	game = main
+	if window and DisplayServer.get_name() != "headless":
+		viewport = main.get_viewport()
 	net = network
-	split = load("res://scripts/core/mp_split.gd")
-	lab = load("res://scripts/core/perf_lab.gd")
-	link = load("res://scripts/core/net_link_room.gd")
+	var plugin = get_parent()
+	split = plugin._script(core, "res://scripts/core/mp_split.gd", ["i"])
+	link = plugin._script(core, "res://scripts/core/net_link_room.gd", ["held", "passed"])
+	if split == null or link == null or not net.get_script_constant_map().Role.has("HOST"):
+		core.say("defilade_optimizer", "Network diagnostics disabled: incompatible counters")
+		set_process(false)
+		return
+	if "_prof_on" in game:
+		lab = plugin._script(core, "res://scripts/core/perf_lab.gd", [], {"prof_snapshot": 1, "prof_diff": 2})
 	path = "user://defilade_optimizer_%s.jsonl" % ("window" if window else "battle")
 	process_mode = Node.PROCESS_MODE_ALWAYS
 
+func _track_frame(gap: int, now: int) -> void:
+	var camera := viewport.get_camera_3d()
+	var zoom: float = game.camera_zoom() if camera != null else 0.0
+	var position := camera.global_position if camera != null else Vector3.ZERO
+	var scale := viewport.scaling_3d_scale
+	var draws := int(Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_DRAW))
+	if gap >= 100:
+		slow_frames += 1
+		if gap > longest_gap:
+			slowest = {"offset_ms": now - started, "gap_ms": gap,
+				"zoom": [previous_zoom, zoom], "move_m": position.distance_to(previous_position),
+				"scale": [previous_scale, scale], "draw_compiles": draws - previous_draws,
+				"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)}
+	previous_position = position
+	previous_zoom = zoom
+	previous_scale = scale
+	previous_draws = draws
+
+# Session objects only exist during play. Check once per session, not per frame.
+func _compatible(session) -> bool:
+	if not session.get("_sent") is Dictionary or not session.get("_recv") is Dictionary:
+		return false
+	for field in ["_peer", "_address", "_mp", "parts_lost", "rtt_ms"]:
+		if not field in session:
+			return false
+	var ng = game.net_game
+	if not is_instance_valid(ng) or not is_instance_valid(ng.get("smooth")):
+		return false
+	for field in ["_seq", "snaps_read", "snaps_misread"]:
+		if not field in ng:
+			return false
+	for field in ["dry_ticks", "corrections", "jumps", "delay_us", "worst_late_ms"]:
+		if not field in ng.smooth:
+			return false
+	return true
+
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
-	longest_gap = maxi(longest_gap, now - frame_at)
+	var gap := now - frame_at
+	if viewport != null and not last.is_empty() and is_instance_valid(game.arena):
+		_track_frame(gap, now)
+	longest_gap = maxi(longest_gap, gap)
 	frame_at = now
 	if now < next:
 		return
@@ -44,9 +98,17 @@ func _process(_delta: float) -> void:
 	if last.is_empty() or id != arena_id or last.role != net.role or last.session != session.get_instance_id():
 		last_ping.clear()
 		arena_id = id
+		if not _compatible(session):
+			push_warning("Defilade Optimizer: incompatible session counters; network diagnostics disabled")
+			set_process(false)
+			return
 		last = _sample(session)
 		started = now
 		longest_gap = 0
+		slow_frames = 0
+		slowest = {}
+		if viewport != null:
+			_track_frame(0, now)
 		return
 	if now - started < PERIOD:
 		return
@@ -56,11 +118,17 @@ func _process(_delta: float) -> void:
 	row.time = Time.get_unix_time_from_system()
 	row.fps = Engine.get_frames_per_second()
 	row.max_frame_gap_ms = longest_gap
+	if viewport != null:
+		row.slow_frames = slow_frames
+		if not slowest.is_empty():
+			row.slowest = slowest
+			slowest = {}
+		slow_frames = 0
 	longest_gap = 0
 	row.hz = Engine.physics_ticks_per_second
-	row.role = "host" if net.is_host() else "client"
+	row.role = "host" if net.role == net.Role.HOST else "client"
 	row.transport = session._peer.get_class() if is_instance_valid(session._peer) else "none"
-	row.split_host = is_instance_valid(split.i) and split.i.active
+	row.split_host = is_instance_valid(split.i) and split.i.get("active") == true
 	row.local_session = row.split_host or (session._peer is ENetMultiplayerPeer and session._address in ["127.0.0.1", "localhost", "::1"])
 	row.connections = _connections(session, row.split_host)
 	if net.puppet():
@@ -79,7 +147,7 @@ func _sample(session) -> Dictionary:
 		"counts": {"built": ng._seq, "read": ng.snaps_read, "misread": ng.snaps_misread,
 			"held": link.held, "passed": link.passed, "parts_lost": session.parts_lost,
 			"dry_ticks": smooth.dry_ticks, "corrections": smooth.corrections, "jumps": smooth.jumps},
-		"profile": lab.prof_snapshot(game) if game._prof_on else {}}
+		"profile": lab.prof_snapshot(game) if lab != null and game._prof_on else {}}
 
 func _interval(before: Dictionary, after: Dictionary, seconds: float) -> Dictionary:
 	var row := {"seconds": seconds}
@@ -116,8 +184,8 @@ func _connections(session, relay: bool) -> Array:
 	var rows := []
 	if relay:
 		# The host window's own session goes to localhost, not the Steam guests.
-		var outer = split.i._outer
-		if is_instance_valid(outer) and outer.is_class("SteamMultiplayerPeer"):
+		var outer = split.i.get("_outer")
+		if is_instance_valid(outer) and outer.is_class("SteamMultiplayerPeer") and "_links" in split.i:
 			for id in split.i._links:
 				_steam(rows, outer, id)
 		return rows
@@ -137,12 +205,14 @@ func _connections(session, relay: bool) -> Array:
 	return rows
 
 func _steam(rows: Array, peer, id: int) -> void:
-	if not Engine.has_singleton("Steam"):
+	if not Engine.has_singleton("Steam") or not peer.has_method("get_peer"):
 		return
 	var packet = peer.get_peer(id)
-	if not is_instance_valid(packet):
+	if not is_instance_valid(packet) or not packet.has_method("get_connection_handle"):
 		return
 	var api = Engine.get_singleton("Steam")
+	if not api.has_method("getConnectionRealTimeStatus"):
+		return
 	var info: Dictionary = api.getConnectionRealTimeStatus(packet.get_connection_handle(), 0, true)
 	var state = info.get("connection_status")
 	if not state is Dictionary or state.is_empty():

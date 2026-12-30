@@ -61,3 +61,7 @@
 ## 构建安装包
 
 用 PowerShell 7 在仓库根目录运行 `pwsh -File .\package.ps1`，插件 ZIP 和 `SHA256SUMS.txt` 会写入 `archive/`。见[构建与预发布](RELEASING.md)。
+
+## 许可
+
+本插件采用 [MIT 许可](LICENSE)。

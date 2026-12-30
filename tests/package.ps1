@@ -5,7 +5,7 @@ $version = (Get-Content "$PSScriptRoot/../$plugin/plugin.json" -Raw | ConvertFro
 $name = "DefiladeOptimizer-v$version.zip"
 $hash = (Get-FileHash "$OutputDirectory/$name").Hash.ToLowerInvariant()
 if ((Get-Content "$OutputDirectory/SHA256SUMS.txt" -Raw).Trim() -cne "$hash  $name") { throw 'Checksum mismatch' }
-$expected = @('INSTALL.md',"$plugin/plugin.json")
+$expected = @('INSTALL.md','LICENSE',"$plugin/plugin.json")
 $expected += Get-ChildItem "$PSScriptRoot/../$plugin/*.gd" | ForEach-Object { "$plugin/$($_.Name)" }
 $zip = [IO.Compression.ZipFile]::OpenRead("$OutputDirectory/$name")
 try {

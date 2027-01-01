@@ -7,7 +7,6 @@ var extreme := false
 var diagnostics := true
 var host_vehicle_workers := false
 var workers_available := false
-var door: LineEdit
 var page
 var config := ConfigFile.new()
 
@@ -34,29 +33,16 @@ func watch(menu) -> void:
 		return
 	if is_instance_valid(page) and page.has_signal("rebuilt") and page.rebuilt.is_connected(_attach):
 		page.rebuilt.disconnect(_attach)
-	if is_instance_valid(door):
-		door.text_submitted.disconnect(_consume_password_submit)
-	door = null
 	page = current
 	var lobby = page.get("lobby")
 	if not is_instance_valid(lobby) or not lobby.has_method("i_am_owner"):
-		push_warning("Defilade Optimizer: incompatible lobby; controls and password fix disabled")
+		push_warning("Defilade Optimizer: incompatible lobby; controls disabled")
 		return
-	door = page.get("_door_edit") as LineEdit
-	if door != null:
-		door.text_submitted.connect(_consume_password_submit)
-	else:
-		push_warning("Defilade Optimizer: password field unavailable; password fix disabled")
 	if not page.has_signal("rebuilt") or not lobby.has_method("in_lobby") or not page.get("make_option") is Callable:
 		push_warning("Defilade Optimizer: lobby controls unavailable")
 		return
 	page.rebuilt.connect(_attach, CONNECT_DEFERRED)
 	_attach()
-
-func _consume_password_submit(_text: String) -> void:
-	# Native submission detaches the field before the menu handles the same Enter.
-	if page.lobby.i_am_owner():
-		page.get_viewport().set_input_as_handled()
 
 func _attach() -> void:
 	if not is_instance_valid(page) or not page.lobby.in_lobby():

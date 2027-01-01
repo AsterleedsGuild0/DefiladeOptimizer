@@ -4,7 +4,7 @@
 
 **[下载纯插件包](https://github.com/AsterleedsGuild0/DefiladeOptimizer/releases)** · [含 DFL 的整合包](https://github.com/AsterleedsGuild0/DefiladeBundle/releases) · 需要 Windows Steam 版 Defilade 和 DFL API 2。画质优化不保证所有地图和设备都能稳定 60 FPS。
 
-游戏更新后，只要 DFL 允许加载，插件就按可用接口启用功能，不再要求版本号完全一致。例如远景渲染接口变化时，房间密码修复仍可用。未启用的功能请查看 `dfl.log` 和 `logs/godot.log`。接口检查不能保证新版游戏行为不变。
+游戏更新后，只要 DFL 允许加载，插件就按可用接口启用功能，不再要求版本号完全一致。未启用的功能请查看 `dfl.log` 和 `logs/godot.log`。接口检查不能保证新版游戏行为不变。
 
 ## 首次安装
 
@@ -15,7 +15,7 @@
 
 ## 在房间里切换
 
-房主输入房间密码后，按主键盘或小键盘 Enter 只提交密码，不再误触离开房间等菜单操作。此修复不受画质开关影响。
+房间密码回车修复和大厅独立滚动已移至 [Defilade Lobby UI](https://github.com/AsterleedsGuild0/DefiladeLobbyUI)。画质设置无需安装该插件。
 
 创建或加入好友房间，在房间设置中调整以下选项。**画质只影响本机**，房主不能替好友设置。选择会自动保存，换座、刷新房间和重启游戏后仍保留。请在开战前设置。
 

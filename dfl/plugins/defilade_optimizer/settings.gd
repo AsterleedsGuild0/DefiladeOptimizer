@@ -5,6 +5,8 @@ const GROUP := "DefiladeOptimizerOptions"
 var basic := true
 var extreme := false
 var diagnostics := true
+var host_bandwidth := false
+var bandwidth_available := false
 var host_vehicle_workers := false
 var workers_available := false
 var page
@@ -15,6 +17,7 @@ func _init() -> void:
 		basic = config.get_value("graphics", "basic", true) == true
 		extreme = basic and config.get_value("graphics", "extreme", false) == true
 		diagnostics = config.get_value("network", "diagnostics", true) == true
+		host_bandwidth = config.get_value("network", "host_bandwidth", false) == true
 		host_vehicle_workers = config.get_value("experimental", "host_vehicle_workers", false) == true
 	elif not FileAccess.file_exists(PATH):
 		_save()
@@ -23,6 +26,7 @@ func _save() -> void:
 	config.set_value("graphics", "basic", basic)
 	config.set_value("graphics", "extreme", extreme)
 	config.set_value("network", "diagnostics", diagnostics)
+	config.set_value("network", "host_bandwidth", host_bandwidth)
 	config.set_value("experimental", "host_vehicle_workers", host_vehicle_workers)
 	if config.save(PATH) != OK:
 		push_warning("Defilade Optimizer: cannot save " + PATH)
@@ -65,8 +69,11 @@ func _rows(box: VBoxContainer) -> void:
 		["Basic", "基础性能优化（本机）" if zh else "Basic (local)", basic],
 		["Extreme", "极致性能模式（本机）" if zh else "Extreme (local)", extreme],
 	]
-	if workers_available and page.lobby.i_am_owner():
-		options.append(["HostVehicles", "房主载具并行（实验）" if zh else "Host vehicle workers (beta)", host_vehicle_workers])
+	if page.lobby.i_am_owner():
+		if workers_available:
+			options.append(["HostVehicles", "多核处理载具计算（实验）" if zh else "Multi-core vehicle simulation (beta)", host_vehicle_workers])
+		if bandwidth_available:
+			options.append(["HostBandwidth", "提高联机上传上限（实验）" if zh else "Raise upload limit (beta)", host_bandwidth])
 	for i in options.size():
 		var option = options[i]
 		var row: Button = page.make_option.call(box, option[1], values[int(option[2])], _toggle.bind(box, i))
@@ -79,7 +86,11 @@ func _toggle(box: VBoxContainer, index: int) -> void:
 	elif index == 1:
 		extreme = not extreme
 		basic = basic or extreme
-	elif page.lobby.i_am_owner():
+	elif not page.lobby.i_am_owner():
+		return
+	elif box.get_child(index).name == &"HostBandwidth":
+		host_bandwidth = not host_bandwidth
+	elif box.get_child(index).name == &"HostVehicles":
 		host_vehicle_workers = not host_vehicle_workers
 	else:
 		return

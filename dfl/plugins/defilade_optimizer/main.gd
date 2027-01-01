@@ -89,13 +89,17 @@ func start(core) -> void:
 	net = _script(core, "res://scripts/core/net.gd", ["role"], {"puppet": 0})
 	var roles = net.get_script_constant_map().get("Role") if net != null else null
 	var battle: bool = "arena" in game and "tester_menu" in game and "_menu_backdrop" in game
-	if settings.diagnostics:
+	if core._in_window and Engine.has_singleton("Steam"):
+		var api = Engine.get_singleton("Steam")
+		settings.bandwidth_available = api.has_method("setConnectionConfigValueInt32") and api.has_method("getConnectionRealTimeStatus")
+	if settings.diagnostics or settings.bandwidth_available:
 		if battle and roles is Dictionary and roles.has("OFF") and "session" in net and "net_game" in game and game.has_method("camera_zoom"):
 			var monitor = load(folder.path_join("network.gd")).new()
 			add_child(monitor)
 			monitor.setup(game, net, core._in_window, core)
 		else:
-			core.say(ID, "Network diagnostics disabled: missing game or network interface")
+			settings.bandwidth_available = false
+			core.say(ID, "Network features disabled: missing game or network interface")
 	crew = _script(core, "res://scripts/core/hull_crew.gd", ["on", "here", "mp_on"])
 	if not core._in_window:
 		var solo = _script(core, "res://scripts/core/solo_split.gd", ["is_child"])
